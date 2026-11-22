@@ -9689,11 +9689,13 @@ function changeScore(inputId, amount){
       if (!champion) return;
       const teamMap = Object.fromEntries(leaguePlayers.map(name => [name, [name]]));
       const matches = leagueHistoryMatches();
+      // 6.0 (إصلاح): الدوري المسجّل من قبل يحتفظ بلحظة اكتماله واسمه (كان كل فتح للتطبيق يكتب تاريخ الفتح، والاسم قبل قراءة الهيدر المحفوظ)
+      const prev = tournamentHistory.find(t => t.id === leagueTournamentId);
       const record = {
         id: leagueTournamentId,
-        name: tournamentName.textContent.trim() || 'بطولة الدوري',
-        title: tournamentTitle.textContent.trim() || 'الدوري',
-        date: new Date().toISOString(), mode: 'league',
+        name: prev && prev.name || tournamentName.textContent.trim() || 'بطولة الدوري',
+        title: prev && prev.title || tournamentTitle.textContent.trim() || 'الدوري',
+        date: prev && prev.date || new Date().toISOString(), mode: 'league',
         participants: leaguePlayers.filter(n => !leagueIsExcluded(n)), teamMap, champion, runnerUp, matches,
         ...(leagueExcluded.length ? { excluded: [...leagueExcluded] } : {}),
         ...(leagueBo3() ? { system: 'bo3' } : {}),   // 6.0: نظام النقاط يبقى مع الدوري في السجل
@@ -10063,7 +10065,9 @@ function changeScore(inputId, amount){
 
       leagueStandings = calculateLeagueStandings();
       leagueCompleted = leagueStarted && !leagueFixtureError && getLeagueProgress().completed;
-      if (leagueCompleted) syncCompletedLeagueTournament();
+      // 6.0 (إصلاح): loadLeagueState تعمل عند فتح التطبيق قبل init()، فكان السجل في الذاكرة فارغًا بعد،
+      // وتسجيل الدوري المكتمل يكتب [الدوري وحده] فوق سجل البطولات كله. يُقرأ السجل المحفوظ أولًا (قراءة فقط، والتخزين يطابق الذاكرة دائمًا).
+      if (leagueCompleted) { loadTournamentHistory(); syncCompletedLeagueTournament(); }
     }
     // </league-logic>
 
@@ -10658,7 +10662,7 @@ function changeScore(inputId, amount){
       leagueScoreTouched = false;
 
       scoreModalEl.classList.add('league-score');
-      scoreModalSubtitleEl.innerHTML = leagueBo3() ? 'يفوز من يبلغ شوطين · 2 - 0 ثلاث نقاط · 2 - 1 نقطتان للفائز ونقطة للخاسر.' : 'مباراة الدوري شوطان: 2 - 0 أو 1 - 1. النقاط تُحسب تلقائياً.';   // 3.6 · 6.0
+      scoreModalSubtitleEl.innerHTML = leagueBo3() ? 'أفضل من 3: النتيجة 2 - 0 أو 2 - 1. النقاط تُحسب تلقائيًا.' : 'مباراة الدوري شوطان: 2 - 0 أو 1 - 1. النقاط تُحسب تلقائياً.';   // 3.6 · 6.0
       { let sk = []; if (!isLeagueMatchCompleted(m) && !isLeagueMatchAnnulled(m)) try { sk = matchStakes([m.playerA], [m.playerB], { mode: 'league', final: false, id: m.id }); } catch (e) {} setScoreStakes(sk); }
       scoreLabelA.innerHTML = `<span class="lg-role">اللاعب أ</span><span class="lg-pname">${leagueEscape(m.playerA)}</span>`;
       scoreLabelB.innerHTML = `<span class="lg-role">اللاعب ب</span><span class="lg-pname">${leagueEscape(m.playerB)}</span>`;
@@ -11498,7 +11502,7 @@ function buildLeagueStandingsCanvas() {
         ...(show.sets ? [['الأشواط له', A.setsFor, B.setsFor], ['الأشواط عليه', A.setsAgainst, B.setsAgainst], ['فارق الأشواط', A.setDifference, B.setDifference]] : [])].map(r => [r[0], String(r[1]), String(r[2])]);
       rows.push(['نسبة الفوز', pct(A.wins, A.played), pct(B.wins, B.played)]);
       const secs = [{ heading: 'مقارنة الإحصائيات', cols: [a, b], rows }];
-      if (show.h2h) secs.push({ heading: 'المواجهات المباشرة', rows: h2h.length ? [[`فوز ${a}`, String(wa)], [`فوز ${b}`, String(wb)], ['تعادل', String(dr)]] : [['لم تُلعب مواجهة مكتملة بينهما بعد', '—']] });
+      if (show.h2h) secs.push({ heading: 'المواجهات المباشرة', rows: h2h.length ? [[`فوز ${a}`, String(wa)], [`فوز ${b}`, String(wb)], ...(leagueBo3() && !dr ? [] : [['تعادل', String(dr)]])] : [['لم تُلعب مواجهة مكتملة بينهما بعد', '—']] });
       await renderLeagueSheet(withComp('مقارنة لاعبين', 'league'), leagueCtx(), 3, secs, `League-Compare-${safeName(a)}-vs-${safeName(b)}.png`);
     }
 
@@ -12042,6 +12046,7 @@ function buildLeagueStandingsCanvas() {
     }
     function matchLogStillValid(e) {   // يتجاهل ما تغيّر أو أُعيد ضبطه أو ينتمي لبطولة أخرى
       if (e.t && e.t !== logTidOf(e.k)) return false;   // 5.7: لبطولة أخرى (المدخلات القديمة بلا معرّف تبقى كما كانت)
+      if (!e.t && e.k === 'lg' && leagueBo3()) return false;   // 6.0: المدخلات بلا معرّف كلها من الدوري 1، والدوري بنظام أفضل من 3 يُسجَّل بمعرّفه دائمًا
       if (e.k === 'lg') { const m = leagueMatches.find(x => x.id === e.id); return !!m && !m.auto && isLeagueMatchCompleted(m) && m.playerA === e.a && m.playerB === e.b && Number(m.scoreA) === e.sa && Number(m.scoreB) === e.sb; }
       const m = bracketState[e.id]; if (!m || m.team1 !== e.a || m.team2 !== e.b || m.winner !== e.w) return false;
       const s1 = m.winner === m.team1 ? m.winnerScore : m.loserScore, s2 = m.winner === m.team1 ? m.loserScore : m.winnerScore;
@@ -16272,8 +16277,11 @@ function buildLeagueStandingsCanvas() {
         const wayW = x => 'a' in x ? bo3W(x) : cntW(x.w, x.d);
         const fromN = n => n === 1 ? 'في مباراته الأخيرة' : n === 2 ? 'من مباراتيه المتبقيتين' : `من ${n}\u00A0مباريات متبقية`;
         const reqTxt = c => c.ways.map(wayW).join(' أو ') + ' ' + fromN(c.ways[0].n);
-        // 6.0 — تعثّر المتصدر في أفضل من 3: شوط واحد ينقصه نقطة (2 - 1)، والخسارة نقطتين على الأقل، و0 - 2 ثلاثًا
-        const stumbleBo3 = c => c.drop === 1 ? 'خسارة شوط' : c.d && c.d !== c.l ? `${nLoss(c.l)}\u00A0${SC(0, 2)} أو ${nLoss(c.d)}` : nLoss(c.l);
+        // 6.0 — تعثّر المتصدر في أفضل من 3: شوط واحد ينقصه نقطة (فوز 2 - 1)، والخسارة 1 - 2 نقطتين، و0 - 2 ثلاثًا.
+        // أقل عدد خسارات l = ⌈drop/3⌉، ويجب أن يكون k منها 0 - 2 (k = drop − 2l)؛ والبديل d خسارات بأي نتيجة إن اتسعت لها مبارياته
+        const stumbleBo3 = c => { if (c.drop === 1) return 'خسارة شوط';
+          const k = Math.max(0, c.drop - 2 * c.l), main = !k ? nLoss(c.l) : k === c.l ? `${nLoss(c.l)}\u00A0${SC(0, 2)}` : `${nLoss(c.l)}، منها ${k === 1 ? 'واحدة' : k}\u00A0${SC(0, 2)}`;
+          return k && c.d && c.d !== c.l ? `${main} أو ${nLoss(c.d)}` : main; };
         const stumbleTxt = c => 'drop' in c ? stumbleBo3(c) : [c.l && (c.l === 1 ? 'خسارة' : c.l === 2 ? 'خسارتين' : `${c.l}\u00A0خسارات`), c.d && (c.d === 1 ? 'تعادل' : c.d === 2 ? 'تعادلين' : `${c.d}\u00A0تعادلات`)].filter(Boolean).join(' أو ');
         // سطر قصير لمن يستطيع التجاوز فقط؛ من أقصاه المساواة يكفيه عمود «الأقصى» وشارة «بلا هامش»
         const chaseLine = r => { const c = r.chase; if (!c) return '';
