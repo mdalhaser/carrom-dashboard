@@ -807,6 +807,7 @@
     .league-chip-remove::before { content: ""; width: 14px; height: 14px; background: currentColor; -webkit-mask: var(--ic-x) center / contain no-repeat; mask: var(--ic-x) center / contain no-repeat; }
     .league-chip-remove:hover { background: var(--danger-bg); color: var(--danger); }
     .league-info { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.7; }
+    .league-info.lg-sys { margin-top: calc(var(--s1, 4px) * -1); color: var(--text-3); font-size: var(--fs-xs); }   /* 6.0: نظام النقاط تحت سطر اللاعبين */
     .league-actions { display: flex; flex-direction: column; gap: var(--s2); }
     .league-actions .btn { width: 100%; }
     .league-section-title { font-size: var(--fs-md); font-weight: 800; margin: 0 0 var(--s3); text-align: start; }
@@ -1857,6 +1858,7 @@
     .lgc-row .pts { font-size: 20px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
     body.lg-focus .lgc-legend { display: block; margin-top: 12px; text-align: center; font-size: 12px; font-weight: 700; color: var(--text-3); }
     .lgc-legend .key { display: block; line-height: 1.7; }
+    .lgc-legend .lgc-sys { color: var(--text-2); font-weight: 800; }   /* 6.0: نظام النقاط في الدوري الجديد */
     .lgc-legend .hint { display: block; margin-top: 6px; font-weight: 600; opacity: .85; }
     body.lg-focus .league-matches > .lg-wide { grid-column: 1 / -1; }   /* مباراة منتظرة وحيدة/أخيرة بالعرض الكامل */
     @media (prefers-reduced-motion: reduce) { .lg-enter { animation: none; } .lg-tabs .ind, .lg-sum .chev { transition: none !important; } }
@@ -2577,6 +2579,7 @@
     .ht-m .sc small { font-size: 11px; font-weight: 800; color: var(--gold-deep); line-height: 1.2; }
     .ht-tbl { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
     .ht-tr { display: grid; grid-template-columns: 22px minmax(0, 1fr) repeat(4, 22px) 42px 36px; align-items: center; gap: 3px; min-height: 44px; padding: 4px 12px; font-size: 13px; font-weight: 700; color: var(--text-2); text-align: center; font-variant-numeric: tabular-nums; }
+    .ht.nd .ht-tr { grid-template-columns: 22px minmax(0, 1fr) repeat(3, 22px) 42px 36px; }   /* 6.0: بلا عمود التعادل */
     .ht-tr + .ht-tr { border-top: 1px solid var(--line); }
     .ht-tr.hd { min-height: 34px; background: var(--surface-2); font-size: 12px; font-weight: 800; color: var(--text-3); }
     .ht-tr .pn { min-width: 0; text-align: right; font-size: 15px; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline-end: 4px; }
@@ -3766,6 +3769,7 @@
           <div id="leagueKnownPlayers" class="known-players" hidden></div>
           <div id="leaguePlayersList" class="league-chips"></div>
           <div id="leaguePlayersInfo" class="league-info"></div>
+          <div id="leagueSysInfo" class="league-info lg-sys" hidden></div>
           <div class="league-actions">
             <button id="leagueStartBtn" class="btn primary" data-ic="trophy">بدء الدوري</button>
             <button id="leagueNewBtn" class="btn new-tournament-btn" data-ic="plus" style="display:none;">منافسة جديدة بنفس اللاعبين</button>
@@ -5952,14 +5956,21 @@ return teamName.replace('غير محدد', replacement);
           if (t.mode !== 'league' || !t.champion) return null;
           const ms = (t.matches || []).filter(m => m.team1 === t.champion || m.team2 === t.champion);
           if (!ms.length || ms.some(m => m.winner && m.winner !== t.champion)) return null;
-          const w = ms.filter(m => m.winner === t.champion).length; return { name: t.champion, w, d: ms.length - w };
+          const w = ms.filter(m => m.winner === t.champion).length, g = { name: t.champion, w, d: ms.length - w };
+          if (t.system === 'bo3') g.w21 = ms.filter(m => m.winner === t.champion && !m.forfeit && Number(m.loserScore) > 0).length;   // 6.0: انتصارات 2 - 1
+          return g;
         }
         if (!leagueStarted || !leagueCompleted) return null;
         const c = calculateLeagueStandings().filter(r => !r.excluded)[0];
-        return c && c.played > 0 && !c.losses ? { name: c.name, w: c.wins, d: c.draws } : null;
+        if (!(c && c.played > 0 && !c.losses)) return null;
+        const g = { name: c.name, w: c.wins, d: c.draws };
+        if (leagueBo3()) g.w21 = leagueMatches.filter(m => isLeagueMatchCompleted(m) && !isLeagueMatchAnnulled(m) && !m.forfeit && (m.playerA === c.name ? m.scoreA > m.scoreB : m.playerB === c.name && m.scoreB > m.scoreA) && Math.min(m.scoreA, m.scoreB) > 0).length;
+        return g;
       } catch (e) { return null; }
     }
     const goldenLine = g => `دوري كامل بلا خسارة · فوز ${g.w}${g.d ? ` · تعادل ${g.d}` : ''}`;
+    // «الدوري المثالي»: كل مبارياته فوز — بلا تعادل، وفي دوري أفضل من 3 (6.0) كل انتصاراته 2 - 0 (بلا تعادل أصلًا، فشرط «بلا خسارة» وحده هو البطل الذهبي)
+    const leaguePerfectOf = g => !!g && !g.d && !g.w21 && (!('w21' in g) || g.w > 0);
     // 8: كأس «البطل الذهبي» — كأس مذهب مصقول مصمت (لا أيقونة خطية) على قرص مينا داكن. تعريف واحد للبطاقة والوسام وصورة التصدير.
     const GOLD_CUP = {
       body: ['M6.6 3.6h10.8v4.6c0 3.3-2.4 5.8-5.4 5.8S6.6 11.5 6.6 8.2Z', 'M6.7 5H5.1a2.6 2.6 0 0 0 0 5.2h1.9V8.8H5.1a1.2 1.2 0 0 1 0-2.4h1.6Z',
@@ -6423,7 +6434,7 @@ return teamName.replace('غير محدد', replacement);
           const matches = leagueHistoryMatches();
           if (matches.length) out.push({ id: 'live:league', live: true, name: 'الدوري الجاري', date: now, mode: 'league',
             participants: leaguePlayers.filter(n => !leagueIsExcluded(n)), teamMap: Object.fromEntries(leaguePlayers.map(n => [n, [n]])), champion: null, runnerUp: null, matches,
-            ...(leagueExcluded.length ? { excluded: [...leagueExcluded] } : {}) });
+            ...(leagueExcluded.length ? { excluded: [...leagueExcluded] } : {}), ...(leagueBo3() ? { system: 'bo3' } : {}) });
         }
         ['fixed', 'single'].forEach(mode => {
           let bs, teamMap;
@@ -6897,13 +6908,13 @@ return teamName.replace('غير محدد', replacement);
         const ptsW = n => n === 1 ? 'نقطة' : n === 2 ? 'نقطتان' : n >= 3 && n <= 10 ? 'نقاط' : 'نقطة';
         const wSc = isLg ? `<span class="sc"><b>${L.pts}</b><small>${ptsW(L.pts)}</small></span>` : hasSc ? `<span class="sc"><b>${Math.max(fs.winner, fs.loser)}</b></span>` : '';
         const lSc = !isLg && hasSc ? `<span class="sc"><b>${Math.min(fs.winner, fs.loser)}</b></span>` : '';
-        const rec = isLg ? `<small class="rec">فوز ${L.w} · تعادل ${L.d} · خسارة ${L.l} · الفارق <bdi dir="ltr">${L.diff > 0 ? '+' : ''}${L.diff}</bdi></small>` : '';
+        const rec = isLg ? `<small class="rec">${wdlLine(L.w, L.d, L.l, t.system === 'bo3')} · الفارق <bdi dir="ltr">${L.diff > 0 ? '+' : ''}${L.diff}</bdi></small>` : '';
         // شارة الصف بهوية المشروع الموحدة: نفس كبسولتي «بطل» الذهبية و«وصيف» الفضية في مسيرة اللاعب (تدرج مسطح بلا إطار)
         const tag = (k, l) => `<span class="sb-tag ${k}">${l}</span>`;
         const ruRow = !isLg && t.runnerUp ?   // الدوري: البطاقة للبطل وحده
           `<div class="sb-row l">${tag('ru', 'الوصيف')}<span class="nm"><span>${names(t.runnerUp)}</span></span>${lSc}</div>` : '';
         const meta = isLg ? `${L.pts} ${ptsW(L.pts)}` : hasSc ? koFinalLine(fs.winner, fs.loser) : '';
-        const sub = isLg ? `فوز ${L.w} · تعادل ${L.d} · خسارة ${L.l}` : escHTML(fmtDayDate(t.date));   // سطر واحد لمعلومة واحدة: سجل الدوري، أو يوم البطولة وتاريخها
+        const sub = isLg ? wdlLine(L.w, L.d, L.l, t.system === 'bo3') : escHTML(fmtDayDate(t.date));   // سطر واحد لمعلومة واحدة: سجل الدوري، أو يوم البطولة وتاريخها
         const gd = isLg ? leagueGoldenOf(t) : null, ttl = champTitle(t.mode, t, !!gd);   // 3.0: اللقب ورقم البطولة في سطر واحد
         return `<section class="st-last kc ht-open${gd ? ' kc-gold' : ''}" data-tid="${escHTML(t.id)}" role="button" tabindex="0" title="عرض البطولة" aria-label="${ttl}: ${escHTML(sideNames(t, t.champion).join(' و'))}">${champCardHTML(ttl, names(t.champion), meta, gd ? goldenLine(gd) : sub)}</section>`;
       })();
@@ -7912,7 +7923,7 @@ currentScoreWinnerName = null;
           // 5.3: الصور النهائية بيوم اكتمال الدوري لا بتاريخ التصدير، والجارية بالمكتمل والفارق
           dflt = lgP && lgP.completed ? (['lg-final3', 'lg-final5', 'lg-podium'].includes(k) ? ['lplayers', 'lend'] : ['lsize', 'lend']) : (k === 'lg-champion' ? ['lclinch'] : ['gap', 'date']); if (!dflt.includes('date') && !dflt.some(id => defs[id] && ['lend', 'lclinch'].includes(id))) dflt.push('date'); fill = false; break;   // 2.5: صورة بطل محسوم مبكرًا بلا أرقام متغيرة (الجولة، الفارق)
         case 'lg-card': case 'lg-log': { const r = safe(() => leagueRow(a.name)), hist = safe(() => getLeaguePlayerHistory(a.name)) || [];
-          if (r) { add('prank', 'المركز في الدوري', 'rank', `المركز ${r.rank} من ${lgSt.length}`); add('ppts', 'النقاط', 'chart', chipPts(r.points)); add('precord', 'فوز / تعادل / خسارة', 'table', r.played ? `فوز ${r.wins} · تعادل ${r.draws} · خسارة ${r.losses}` : ''); add('pwin', 'نسبة الفوز', 'chart', r.played ? `نسبة الفوز ${Math.round(r.wins / r.played * 100)}%` : ''); }
+          if (r) { add('prank', 'المركز في الدوري', 'rank', `المركز ${r.rank} من ${lgSt.length}`); add('ppts', 'النقاط', 'chart', chipPts(r.points)); add('precord', 'فوز / تعادل / خسارة', 'table', r.played ? leagueWDL(r) : ''); add('pwin', 'نسبة الفوز', 'chart', r.played ? `نسبة الفوز ${Math.round(r.wins / r.played * 100)}%` : ''); }
           const left = hist.filter(h => !h.bye && !h.completed && !h.annul).length; add('pleft', 'المتبقية له', 'table', left ? `متبقية له: ${chipMatches(left)}` : 'أنهى مبارياته');
           const p = playerElo(a.name); if (p && p.games) add('prating', 'تقييم المجلس', 'chart', `التقييم ${p.rating.toLocaleString('en-US')}`);
           dflt = k === 'lg-card' ? ['prating', 'date'] : ['prank', 'precord', 'pleft']; break; }   // 1.8: البطاقة فيها المركز والنقاط؛ التقييم وحده خارجها
@@ -9395,6 +9406,23 @@ function changeScore(inputId, amount){
       state: 'leagueState'
     };
     const LEAGUE_POINTS = { win: 3, draw: 1, loss: 0 };
+    // 6.0 — نظام نقاط الدوري يُحفظ مع كل دوري (leagueState.system) فلا يتغير دوري بعد بدئه:
+    // 'fixed2' شوطان ثابتان (فوز 3 · تعادل 1 · خسارة 0): الدوري 1 وكل دوري محفوظ بلا علامة، ويُقرأ كما كان حرفيًا.
+    // 'bo3' أفضل من 3 بنظام الكرة الطائرة: 2 - 0 ثلاث نقاط للفائز ولا شيء للخاسر · 2 - 1 نقطتان للفائز ونقطة للخاسر
+    // (كل مباراة توزع 3 نقاط، والانسحاب 2 - 0). كل دوري يبدأ من 6.0 يأخذه تلقائيًا.
+    const LEAGUE_SYSTEM_NEW = 'bo3';
+    let leagueSystem = 'fixed2';
+    function leagueBo3() { return leagueSystem === 'bo3'; }
+    // نتائج مباراة الدوري الممكنة من جهة لاعب (للحسم وسباق اللقب): نقاطه p ونقاط خصمه o وأشواطه له f وعليه a
+    function leagueOutcomes() {
+      return leagueBo3()
+        ? [{ k: 'w2', p: 3, o: 0, f: 2, a: 0 }, { k: 'w1', p: 2, o: 1, f: 2, a: 1 }, { k: 'l1', p: 1, o: 2, f: 1, a: 2 }, { k: 'l0', p: 0, o: 3, f: 0, a: 2 }]
+        : [{ k: 'w', p: 3, o: 0, f: 2, a: 0 }, { k: 'd', p: 1, o: 1, f: 1, a: 1 }, { k: 'l', p: 0, o: 3, f: 0, a: 2 }];
+    }
+    // سطر السجل بحسب النظام: «فوز · تعادل · خسارة»، وفي أفضل من 3 «فوز · خسارة» (لا تعادل فيه)
+    function wdlLine(w, d, l, noDraw, sep = ' · ') { return noDraw && !d ? `فوز ${w}${sep}خسارة ${l}` : `فوز ${w}${sep}تعادل ${d}${sep}خسارة ${l}`; }
+    function leagueWDL(r, sep) { return wdlLine(r.wins, r.draws, r.losses, leagueBo3(), sep); }
+    const LEAGUE_BO3_RULE = '2 - 0 ثلاث نقاط للفائز · 2 - 1 نقطتان للفائز ونقطة للخاسر';
     const LEAGUE_SCORE_MESSAGE = 'أدخل رقمًا صحيحًا غير سالب لكل لاعب.';
 
     let leaguePlayers = [];          // أسماء اللاعبين بترتيب التسجيل
@@ -9448,6 +9476,10 @@ function changeScore(inputId, amount){
     // النتيجة والنقاط تُشتق دائماً من النتيجة المدخلة (لا إدخال يدوي للنقاط)
     function deriveLeagueResult(a, b) {
       if (!isValidLeagueScore(a, b)) return null;
+      if (leagueBo3() && a !== b) {   // 6.0: نظام الطائرة — الخاسر الذي أخذ شوطًا ينال نقطة، والفائز نقطتين
+        const close = Math.min(a, b) > 0, W = close ? 2 : LEAGUE_POINTS.win, Lp = close ? 1 : LEAGUE_POINTS.loss;
+        return a > b ? { result: 'A', pointsA: W, pointsB: Lp } : { result: 'B', pointsA: Lp, pointsB: W };
+      }
       if (a > b) return { result: 'A', pointsA: LEAGUE_POINTS.win, pointsB: LEAGUE_POINTS.loss };
       if (b > a) return { result: 'B', pointsA: LEAGUE_POINTS.loss, pointsB: LEAGUE_POINTS.win };
       return { result: 'draw', pointsA: LEAGUE_POINTS.draw, pointsB: LEAGUE_POINTS.draw };
@@ -9664,6 +9696,7 @@ function changeScore(inputId, amount){
         date: new Date().toISOString(), mode: 'league',
         participants: leaguePlayers.filter(n => !leagueIsExcluded(n)), teamMap, champion, runnerUp, matches,
         ...(leagueExcluded.length ? { excluded: [...leagueExcluded] } : {}),
+        ...(leagueBo3() ? { system: 'bo3' } : {}),   // 6.0: نظام النقاط يبقى مع الدوري في السجل
         leagueStandings: standings.map(r => ({ name: r.name, rank: r.rank, points: r.points }))
       };
       const existingIndex = tournamentHistory.findIndex(t => t.id === leagueTournamentId);
@@ -9765,6 +9798,7 @@ function changeScore(inputId, amount){
     // (فوز ← تعادل، أو تعادل ← أي نتيجة) دون أن تقل عن المطلوب؛ فلا تكرار ولا تركيبة داخلة في غيرها (9 انتصارات وتعادل داخلة في «9 انتصارات»).
     // الترتيب: المطابقة للمطلوب تمامًا ← الأقل تجاوزًا ← الأقل انتصارات. بدائل حسابية بأي ترتيب للمباريات، لا توقعات.
     function getLeagueClinchScenarios(need, left, W = 3, D = 1, Ls = 0) {
+      if (leagueBo3()) return getLeagueClinchScenariosBo3(need, left);
       const out = [];
       if (!(left >= 0) || need > W * left) return out;
       if (need <= 0) return [{ w: 0, d: 0, l: left, pts: Ls * left, over: 0 }];
@@ -9775,6 +9809,20 @@ function changeScore(inputId, amount){
         if (!dropWin && !dropDraw) out.push({ w, d, l, pts, over });
       }
       return out.sort((a, b) => a.over - b.over || a.w - b.w || b.d - a.d);
+    }
+    // 6.0 — تركيبات الضمان في أفضل من 3: a فوز 2 - 0 (3) · b فوز بأي نتيجة (2 على الأقل) · c شوط على الأقل في مباراة (خسارة 1 - 2، نقطة)، والبقية بأي نتيجة.
+    // كل نزول بدرجة (2 - 0 ← 2 - 1 ← 1 - 2 ← 0 - 2) ينقص نقطة واحدة بالضبط، فالحد الأدنى = ما يساوي المطلوب تمامًا.
+    // الترتيب: الأقل انتصارات ← الأقل انتصارات 2 - 0 (أسهل الطرق أولًا)، وأول 12 تركيبة فقط (البقية أصعب منها).
+    function getLeagueClinchScenariosBo3(need, left) {
+      const out = [];
+      if (!(left >= 0) || need > 3 * left) return out;
+      if (need <= 0) return [{ a: 0, b: 0, c: 0, w: 0, d: 0, l: left, pts: 0, over: 0 }];
+      for (let a = 0; a <= left; a++) for (let b = 0; a + b <= left; b++) {
+        const c = need - 3 * a - 2 * b;
+        if (c < 0 || a + b + c > left) continue;
+        out.push({ a, b, c, w: a + b, d: c, l: left - a - b - c, pts: need, over: 0 });
+      }
+      return out.sort((x, y) => x.w - y.w || x.a - y.a).slice(0, 12);
     }
     // 4.6 — هل يبقى me فوق كل لاعب في others مهما كانت النتائج المتبقية؟ (st: الترتيب الحالي، left: المباريات المتبقية لكل لاعب)
     // 'clear': لا يبلغ أحد نقاطه · 'done': من يستطيع مساواته قد أنهى مبارياته كلها، وme أنهى مبارياته ويتقدم عليه في الترتيب،
@@ -9948,6 +9996,7 @@ function changeScore(inputId, amount){
           completed: leagueCompleted,
           tournamentId: leagueTournamentId,
           excluded: leagueExcluded,
+          ...(leagueSystem !== 'fixed2' ? { system: leagueSystem } : {}),   // 6.0: نظام النقاط (الدوري القديم بلا علامة كما كان)
           savedAt: Date.now()
         }));
       } catch (e) {
@@ -9965,6 +10014,8 @@ function changeScore(inputId, amount){
       const savedState = read(LEAGUE_STORAGE_KEYS.state);
       leagueTournamentId = savedState && typeof savedState.tournamentId === 'string' ? savedState.tournamentId : null;
       leagueExcluded = savedState && Array.isArray(savedState.excluded) ? savedState.excluded.filter(n => typeof n === 'string') : [];
+      // 6.0: قبل اشتقاق النقاط — دوري محفوظ بلا علامة يبقى على نظامه القديم، وقبل بدء أي دوري يُعرض النظام الجديد
+      leagueSystem = savedState && savedState.system === 'bo3' ? 'bo3' : (Array.isArray(savedMatches) && savedMatches.length ? 'fixed2' : LEAGUE_SYSTEM_NEW);
 
       leaguePlayers = [];
       const seen = new Set();
@@ -9994,7 +10045,7 @@ function changeScore(inputId, amount){
             Object.assign(match, { scoreA: null, scoreB: null, status: 'pending', result: null, pointsA: 0, pointsB: 0 }); delete match.forfeit;
           }
           // 3.6: مسار المباراة (إضافة فقط): يُحفظ كما هو إن كان سليمًا (فائز كل شوط a/b، والمنسحب a/b)، ولا يمس النتيجة ولا النقاط
-          if (m && m.mp && Array.isArray(m.mp.g) && m.mp.g.length && m.mp.g.length <= 2 && m.mp.g.every(x => x && (x.w === 'a' || x.w === 'b')) && !(m.forfeit && m.auto)) {
+          if (m && m.mp && Array.isArray(m.mp.g) && m.mp.g.length && m.mp.g.length <= (leagueBo3() ? 3 : 2) && m.mp.g.every(x => x && (x.w === 'a' || x.w === 'b')) && !(m.forfeit && m.auto)) {
             match.mp = { g: m.mp.g.map(x => ({ w: x.w })) }; if (m.mp.ff === 'a' || m.mp.ff === 'b') match.mp.ff = m.mp.ff;
           }
           return match;
@@ -10142,7 +10193,7 @@ function changeScore(inputId, amount){
         return;
       }
       const exp = leagueExpectedTotals(leaguePlayers.length);
-      if (!(await uiConfirm(`سيتم إنشاء ${arMatchesN(exp.totalMatches)} في ${arRoundsN(exp.rounds)}، ولن يمكن تعديل قائمة اللاعبين بعدها إلا بإعادة ضبط الدوري. هل تريد المتابعة؟`, { title: "بدء الدوري", okText: "بدء الدوري" }))) {
+      if (!(await uiConfirm(`نظام المباراة: أفضل من 3 (${LEAGUE_BO3_RULE}).\nسيتم إنشاء ${arMatchesN(exp.totalMatches)} في ${arRoundsN(exp.rounds)}، ولن يمكن تعديل قائمة اللاعبين بعدها إلا بإعادة ضبط الدوري. هل تريد المتابعة؟`, { title: "بدء الدوري", okText: "بدء الدوري" }))) {
         return;
       }
       const matches = generateLeagueFixtures(leaguePlayers);
@@ -10153,6 +10204,7 @@ function changeScore(inputId, amount){
         return;
       }
       offerUndo('بدء الدوري');
+      leagueSystem = LEAGUE_SYSTEM_NEW;   // 6.0: كل دوري جديد بنظام أفضل من 3 (الطائرة)
       leagueMatches = matches;
       leagueExcluded = [];
       leagueTournamentId = createTournamentId();
@@ -10196,6 +10248,7 @@ function changeScore(inputId, amount){
       leagueFixtureError = null;
       leagueCurrentRound = 1;
       leagueExcluded = [];
+      leagueSystem = LEAGUE_SYSTEM_NEW;
       if (alsoPlayers) leaguePlayers = [];
 
       // يُحذف فقط ما يخص الدوري (مفاتيح league*)، ولا يُمسّ أي وضع آخر
@@ -10259,6 +10312,8 @@ function changeScore(inputId, amount){
 
       renderKnownPlayers(document.getElementById('leagueKnownPlayers'), leaguePlayers,
         n => addLeaguePlayerNames([n], false), list => addLeaguePlayerNames(list, false), leagueStarted);
+      { const si = document.getElementById('leagueSysInfo');   // 6.0: نظام النقاط سطر هادئ (الدوري القديم بلا سطر كما كان)
+        if (si) { si.hidden = !leagueBo3() || !!leagueFixtureError; si.textContent = `أفضل من 3 · ${LEAGUE_BO3_RULE}`; } }
       leagueNameInput.disabled = leagueStarted;
       leagueAddBtn.disabled = leagueStarted;
       leagueStartBtn.style.display = leagueStarted ? 'none' : '';
@@ -10303,7 +10358,7 @@ function changeScore(inputId, amount){
       if (!c) return;
       const rest = leagueGoldenOf() ? '' : top.slice(1).map(r => `<div class="kc-r"><span class="rk">${r.rank}</span><span class="n"><bdi>${leagueEscape(r.name)}</bdi></span><span class="p">${ptsW(r.points)}</span></div>`).join('');
       const gd = leagueGoldenOf();
-      leagueFinalEl.innerHTML = `<section class="st-last kc lg-final-kc${gd ? ' kc-gold' : ' kc-enter'}" aria-label="${champTitle('league', liveChampRec('league'), !!gd)}: ${leagueEscape(c.name)}">${champCardHTML(champTitle('league', liveChampRec('league'), !!gd), `<bdi>${leagueEscape(c.name)}</bdi>`, ptsW(c.points), gd ? goldenLine(gd) : `فوز ${c.wins} · تعادل ${c.draws} · خسارة ${c.losses}`)}${rest ? `<div class="kc-rest">${rest}</div>` : ''}</section>`;
+      leagueFinalEl.innerHTML = `<section class="st-last kc lg-final-kc${gd ? ' kc-gold' : ' kc-enter'}" aria-label="${champTitle('league', liveChampRec('league'), !!gd)}: ${leagueEscape(c.name)}">${champCardHTML(champTitle('league', liveChampRec('league'), !!gd), `<bdi>${leagueEscape(c.name)}</bdi>`, ptsW(c.points), gd ? goldenLine(gd) : leagueWDL(c))}${rest ? `<div class="kc-rest">${rest}</div>` : ''}</section>`;
     }
 
     function renderLeagueRounds() {
@@ -10510,6 +10565,7 @@ function changeScore(inputId, amount){
         return;
       }
       const anyResult = leagueStandings.some(r => r.played > 0);
+      const nd = leagueBo3();   // 6.0: لا عمود تعادل في أفضل من 3
       const body = leagueStandings.map(r => {
         const medal = anyResult && r.played > 0 && r.rank <= 3 ? ` rank-${r.rank}` : '';
         const rankCell = medal ? `<span class="rank-badge"><span class="tx">${r.rank}</span></span>` : `${r.rank}`;
@@ -10517,7 +10573,7 @@ function changeScore(inputId, amount){
         return `<tr class="${medal.trim()}" data-player="${leagueEscape(r.name)}" tabindex="0" title="عرض سجل مباريات اللاعب">
           <td data-l="المركز">${rankCell}</td>
           <td class="lt-name" data-l="اللاعب">${leagueEscape(r.name)}</td>
-          <td data-l="لعب">${r.played}</td><td data-l="ف">${r.wins}</td><td data-l="ت">${r.draws}</td><td data-l="خ">${r.losses}</td>
+          <td data-l="لعب">${r.played}</td><td data-l="ف">${r.wins}</td>${nd ? '' : `<td data-l="ت">${r.draws}</td>`}<td data-l="خ">${r.losses}</td>
           <td data-l="له">${r.setsFor}</td><td data-l="عليه">${r.setsAgainst}</td>
           <td data-l="الفارق"><span class="lg-num">${sd}</span></td>
           <td class="lt-points" data-l="النقاط">${r.points}</td>
@@ -10529,13 +10585,13 @@ function changeScore(inputId, amount){
         <div class="league-table-wrap">
           <table class="league-table">
             <thead><tr>
-              <th>المركز</th><th class="lt-name">اللاعب</th><th>لعب</th><th>ف</th><th>ت</th><th>خ</th>
+              <th>المركز</th><th class="lt-name">اللاعب</th><th>لعب</th><th>ف</th>${nd ? '' : '<th>ت</th>'}<th>خ</th>
               <th>له</th><th>عليه</th><th>الفارق</th><th>النقاط</th>
             </tr></thead>
             <tbody>${body}</tbody>
           </table>
         </div>
-        <div class="league-legend">ف = فوز · ت = تعادل · خ = خسارة · له/عليه = الأشواط · الفارق = فارق الأشواط · اضغط على اللاعب لعرض سجل مباريات</div>`;
+        <div class="league-legend">${nd ? 'ف = فوز · خ = خسارة' : 'ف = فوز · ت = تعادل · خ = خسارة'} · له/عليه = الأشواط · الفارق = فارق الأشواط · اضغط على اللاعب لعرض سجل مباريات</div>`;
 
       el.querySelectorAll('tbody tr').forEach(tr => {
         const open = () => openLeaguePlayerHistory(tr.dataset.player);
@@ -10575,7 +10631,7 @@ function changeScore(inputId, amount){
           <span class="lg-chipstat">المركز <b>${st.rank}</b></span>
           <span class="lg-chipstat">النقاط <b>${st.points}</b></span>
           <span class="lg-chipstat">لعب <b>${st.played}</b></span>
-          <span class="lg-chipstat">ف <b>${st.wins}</b> · ت <b>${st.draws}</b> · خ <b>${st.losses}</b></span>
+          <span class="lg-chipstat">ف <b>${st.wins}</b>${leagueBo3() && !st.draws ? '' : ` · ت <b>${st.draws}</b>`} · خ <b>${st.losses}</b></span>
         </div>` : '';
 
       leagueHistoryContent.innerHTML = `
@@ -10602,7 +10658,7 @@ function changeScore(inputId, amount){
       leagueScoreTouched = false;
 
       scoreModalEl.classList.add('league-score');
-      scoreModalSubtitleEl.innerHTML = 'مباراة الدوري شوطان: 2 - 0 أو 1 - 1. النقاط تُحسب تلقائياً.';   // 3.6
+      scoreModalSubtitleEl.innerHTML = leagueBo3() ? 'يفوز من يبلغ شوطين · 2 - 0 ثلاث نقاط · 2 - 1 نقطتان للفائز ونقطة للخاسر.' : 'مباراة الدوري شوطان: 2 - 0 أو 1 - 1. النقاط تُحسب تلقائياً.';   // 3.6 · 6.0
       { let sk = []; if (!isLeagueMatchCompleted(m) && !isLeagueMatchAnnulled(m)) try { sk = matchStakes([m.playerA], [m.playerB], { mode: 'league', final: false, id: m.id }); } catch (e) {} setScoreStakes(sk); }
       scoreLabelA.innerHTML = `<span class="lg-role">اللاعب أ</span><span class="lg-pname">${leagueEscape(m.playerA)}</span>`;
       scoreLabelB.innerHTML = `<span class="lg-role">اللاعب ب</span><span class="lg-pname">${leagueEscape(m.playerB)}</span>`;
@@ -10673,7 +10729,8 @@ function changeScore(inputId, amount){
         } else if (m) {
           const winner = d.result === 'A' ? m.playerA : m.playerB;
           const loser = d.result === 'A' ? m.playerB : m.playerA;
-          leagueScoreHintEl.textContent = `فوز ${winner} (3 نقاط) · خسارة ${loser} (0 نقطة)`;
+          const ptT = n => n === 3 ? '3 نقاط' : n === 2 ? 'نقطتان' : n === 1 ? 'نقطة' : '0 نقطة';   // 6.0: 2 - 1 في أفضل من 3
+          leagueScoreHintEl.textContent = `فوز ${winner} (${ptT(Math.max(d.pointsA, d.pointsB))}) · خسارة ${loser} (${ptT(Math.min(d.pointsA, d.pointsB))})`;
         }
       } else if (leagueScoreTouched) {
         leagueScoreHintEl.className = 'league-score-hint error';
@@ -10829,7 +10886,7 @@ function buildLeagueStandingsCanvas() {
   const cols = [
     ['rank', 'المركز', 104], ['name', 'اللاعب', 300], ['played', 'لعب', 78], ['wins', 'ف', 66], ['draws', 'ت', 66],
     ['losses', 'خ', 66], ['setsFor', 'له', 78], ['setsAgainst', 'عليه', 84], ['diff', 'الفارق', 92], ['points', 'النقاط', 96]
-  ].filter(([k]) => !group[k] || show[group[k]]);
+  ].filter(([k]) => (!group[k] || show[group[k]]) && !(k === 'draws' && leagueBo3()));   // 6.0: لا تعادل في أفضل من 3
   const sumW = cols.reduce((s, c) => s + c[2], 0);
   const f = (CW - 2 * TP) / sumW;
   let cursor = M + CW - TP;
@@ -10876,7 +10933,7 @@ function buildLeagueStandingsCanvas() {
     ry += rowH + rowGap;
   });
 
-  const legend = [show.wdl && 'ف = فوز  |  ت = تعادل  |  خ = خسارة', show.sets && 'له/عليه = الأشواط', show.diff && 'الفارق = فارق الأشواط'].filter(Boolean).join('  |  ');
+  const legend = [show.wdl && (leagueBo3() ? 'ف = فوز  |  خ = خسارة' : 'ف = فوز  |  ت = تعادل  |  خ = خسارة'), show.sets && 'له/عليه = الأشواط', show.diff && 'الفارق = فارق الأشواط'].filter(Boolean).join('  |  ');
   if (show.legend && legend) exportText(ctx, legend, W / 2, tableY + tableH + 38, { size: 25, weight: 600, color: B.muted, maxW: CW, min: 16 });
   exportFooterDivider(ctx, M, H - 46, CW);
   canvas.__cuts = cuts; canvas.__ctxOrig = ctxOrig || undefined;
@@ -10946,7 +11003,7 @@ function buildLeagueStandingsCanvas() {
       const diff = me.setDifference > 0 ? '+' + me.setDifference : String(me.setDifference);
       if (clinch && !clinch.final) return null;   // 2.4: الحسم المبكر بلا أرقام متغيرة؛ يظهر CLINCH_WHY
       if (false) return [[me.points, 'نقطة'], [second ? '+' + (me.points - second.points) : '—', 'التقدم على الثاني'], [clinch.matchesLeft, clinch.matchesLeft === 1 ? 'مباراة متبقية' : 'مباريات متبقية']];
-      return [[me.points, 'نقطة'], [`${me.wins} · ${me.draws} · ${me.losses}`, 'ف · ت · خ'], [diff, 'فارق الأشواط']];
+      return [[me.points, 'نقطة'], leagueBo3() && !me.draws ? [`${me.wins} · ${me.losses}`, 'ف · خ'] : [`${me.wins} · ${me.draws} · ${me.losses}`, 'ف · ت · خ'], [diff, 'فارق الأشواط']];
     }
     // 2.4: الحسم المبكر بعبارة واحدة ثابتة في كل مكان — بلا أرقام تتغير (نقاط حالية، جولات متبقية) فلا تثير أسئلة بين اللاعبين
     const CLINCH_LINE = 'حسم اللقب قبل نهاية الدوري', CLINCH_WHY = 'لا يستطيع أي لاعب في المجلس بلوغ نقاطه';
@@ -11421,7 +11478,7 @@ function buildLeagueStandingsCanvas() {
       const show = exportParts('lgCard');
       const secs = [{ heading: `${name} — ${getLeagueProgress().completed ? 'المركز النهائي' : 'المركز الحالي'} ${r.rank}`, rows: [
         ...(() => { const d = getLeagueProgress().completed ? 0 : (leagueRankMoves()[name] || 0); return d ? [['تغيّر المركز منذ يوم اللعب السابق', `${d > 0 ? 'تقدّم' : 'تراجع'} ${Math.abs(d)}`]] : []; })(),
-        ['المباريات', String(r.played)], ['فوز / تعادل / خسارة', `${r.wins} / ${r.draws} / ${r.losses}`], ['النقاط', String(r.points)],
+        ['المباريات', String(r.played)], leagueBo3() && !r.draws ? ['فوز / خسارة', `${r.wins} / ${r.losses}`] : ['فوز / تعادل / خسارة', `${r.wins} / ${r.draws} / ${r.losses}`], ['النقاط', String(r.points)],
         ...(show.sets ? [['الأشواط له / عليه', `${r.setsFor} / ${r.setsAgainst}`], ['فارق الأشواط', String(r.setDifference)]] : []), ['نسبة الفوز', pct(r.wins, r.played)] ] }];
       if (show.last && last.length) secs.push({ heading: 'آخر النتائج', cols: ['النتيجة', 'الحالة'], rows: last });
       const ach = show.ach ? playerAchievementsSection(name) : null; if (ach) secs.push(ach);
@@ -11437,7 +11494,7 @@ function buildLeagueStandingsCanvas() {
       let wa = 0, wb = 0, dr = 0; h2h.forEach(m => { const d = deriveLeagueResult(m.scoreA, m.scoreB); if (d.result === 'draw') dr++; else if ((d.result === 'A') === (m.playerA === a)) wa++; else wb++; });
       const show = exportParts('lgCompare');
       const rows = [['المركز', A.rank, B.rank], ['المباريات', A.played, B.played], ['النقاط', A.points, B.points],
-        ...(show.wdl ? [['فوز', A.wins, B.wins], ['تعادل', A.draws, B.draws], ['خسارة', A.losses, B.losses]] : []),
+        ...(show.wdl ? [['فوز', A.wins, B.wins], ...(leagueBo3() && !A.draws && !B.draws ? [] : [['تعادل', A.draws, B.draws]]), ['خسارة', A.losses, B.losses]] : []),
         ...(show.sets ? [['الأشواط له', A.setsFor, B.setsFor], ['الأشواط عليه', A.setsAgainst, B.setsAgainst], ['فارق الأشواط', A.setDifference, B.setDifference]] : [])].map(r => [r[0], String(r[1]), String(r[2])]);
       rows.push(['نسبة الفوز', pct(A.wins, A.played), pct(B.wins, B.played)]);
       const secs = [{ heading: 'مقارنة الإحصائيات', cols: [a, b], rows }];
@@ -11481,9 +11538,11 @@ function buildLeagueStandingsCanvas() {
       const st = calculateLeagueStandings(), pr = getLeagueProgress(), done = !!pr.completed, at = leagueMatchTimes();
       const ms = sortByPlayedTime(leagueMatches.filter(m => isLeagueMatchCompleted(m) && !isLeagueMatchAnnulled(m) && !m.auto), m => at[m.id]);
       if (!ms.length) return null;
-      const P = {}, ps = n => P[n] || (P[n] = { run: 0, unb: 0, bw: 0, bu: 0, clean: 0, days: 0 });
-      let sets = 0, draws = 0, ff = 0, clean = 0;
+      const P = {}, ps = n => P[n] || (P[n] = { run: 0, unb: 0, bw: 0, bu: 0, clean: 0, days: 0, w20: 0 });
+      const bo3 = leagueBo3();   // 6.0: أفضل من 3 — لا تعادل، فالحصاد يفرّق بين 2 - 0 و2 - 1
+      let sets = 0, draws = 0, ff = 0, clean = 0, w20 = 0, w21 = 0;
       ms.forEach(m => { const a = Number(m.scoreA), b = Number(m.scoreB); sets += a + b; if (a === b) draws++; if (m.forfeit) ff++;
+        if (bo3 && a !== b && !m.forfeit) { if (Math.min(a, b) > 0) w21++; else { w20++; ps(a > b ? m.playerA : m.playerB).w20++; } }
         if (a !== b) clean++;   // 4.9.1: في الدوري كل فوز 2 - 0، فالحصاد يقول «الانتصارات» (ويشمل فوز الانسحاب) لا «نظيفة»
         [[m.playerA, a, b], [m.playerB, b, a]].forEach(([n, me, op]) => { const p = ps(n);
           p.run = me > op ? p.run + 1 : 0; p.unb = me < op ? 0 : p.unb + 1; p.bw = Math.max(p.bw, p.run); p.bu = Math.max(p.bu, p.unb);
@@ -11508,8 +11567,9 @@ function buildLeagueStandingsCanvas() {
       const R = [];
       const add = (k, title, b, fmt) => { if (b) R.push({ k, title, raw: b.v, v: fmt(b.v), who: b.who }); };
       add('win', 'أطول سلسلة انتصارات', best(n => (P[n] || {}).bw || 0, 2), hvWins);
-      add('unb', 'أطول سلسلة بلا هزيمة', best(n => (P[n] || {}).bu || 0, 2), hvMatches);
+      if (!bo3) add('unb', 'أطول سلسلة بلا هزيمة', best(n => (P[n] || {}).bu || 0, 2), hvMatches);   // 6.0: بلا تعادل تطابق سلسلة الانتصارات
       add('clean', 'أكثر الانتصارات', best(n => (P[n] || {}).clean || 0, 1), hvWins);
+      if (bo3) add('w20', 'أكثر انتصارات 2 - 0', best(n => (P[n] || {}).w20 || 0, 1), hvWins);
       if (done) add('def', 'أقل أشواط عليه', lowest(n => rows[n].setsAgainst), hvSets);
       add('rise', 'أكبر ارتفاع في التقييم', best(n => rise[n] != null ? rise[n] : null, 1), v => '‎+' + v);
       add('days', 'أكثر أيام «بلا خسارة»', best(n => (P[n] || {}).days || 0, 1), hvDays);
@@ -11528,7 +11588,7 @@ function buildLeagueStandingsCanvas() {
         const rec2 = [hvWins(c.wins), c.draws ? hvN(c.draws, 'تعادل واحد', 'تعادلان', 'تعادلات', 'تعادلًا') : '', c.losses ? hvN(c.losses, 'خسارة واحدة', 'خسارتان', 'خسارات', 'خسارة') : 'بلا خسارة'].filter(Boolean).join(' · ');
         champ = { title: champTitle('league', rec, !!gd), name: c.name, golden: !!gd, line: `${exportPointsLabel(c.points)} · ${rec2}`,
           // بطاقة البطل الموحدة بمحتوى مختصر (كلافتة صورة الترتيب): المراكز في «منصة التتويج» و«الترتيب»، والحصاد للأرقام
-          card: { title: champTitle('league', rec, !!gd), golden: !!gd, parts: [c.name], emK: 0.75, meta: exportPointsLabel(c.points), sub: gd ? goldenLine(gd) : `فوز ${c.wins} · تعادل ${c.draws} · خسارة ${c.losses}`, rest: [] } }; } }
+          card: { title: champTitle('league', rec, !!gd), golden: !!gd, parts: [c.name], emK: 0.75, meta: exportPointsLabel(c.points), sub: gd ? goldenLine(gd) : leagueWDL(c), rest: [] } }; } }
       else if (cl) champ = { title: champTitle('league', null), name: cl.name, line: CLINCH_LINE,
         card: { title: champTitle('league', null), golden: false, parts: [cl.name], emK: 0.75, meta: CLINCH_LINE, sub: '', rest: [] } };
       // لحظة حسم اللقب: يومها، فقط إن حُسم قبل آخر مباراة مسجلة (الحسم بآخر مباراة ليس حسمًا مبكرًا)
@@ -11542,10 +11602,10 @@ function buildLeagueStandingsCanvas() {
         if (mo && timedDesc.length && mo < at[timedDesc[0].id]) clinchDay = `حُسم اللقب يوم ${nightLabel(nightKeyOf(mo))}`; }
       // 5.1 — المركزان الثاني والثالث: عند الاكتمال بنقاطهما النهائية، وأثناء الدوري المحسوم منهما فقط («محسوم»)
       let places = [];
-      if (done) places = st.filter(r => !r.excluded).slice(1, 3).map((r, i) => ({ rk: i + 2, name: r.name, sub: exportPointsLabel(r.points), wdl: `فوز ${r.wins} · تعادل ${r.draws} · خسارة ${r.losses}` }));
+      if (done) places = st.filter(r => !r.excluded).slice(1, 3).map((r, i) => ({ rk: i + 2, name: r.name, sub: exportPointsLabel(r.points), wdl: leagueWDL(r) }));
       else if (champ) { try { const sp = leagueSecuredPlaces(); places = [1, 2].filter(i => sp[i]).map(i => ({ rk: i + 1, name: sp[i], sub: 'محسوم' })); } catch (e) {} }
       return { done, champ, places, num: champTitle('league', rec).replace(/^بطل /, ''),
-        numbers: [['المباريات', ms.length], ...(allTimed ? [['أيام اللعب', allKeys.length]] : []), ['الأشواط', sets], ['الانتصارات', clean], ['التعادلات', draws], ['الانسحابات', ff]],
+        numbers: [['المباريات', ms.length], ...(allTimed ? [['أيام اللعب', allKeys.length]] : []), ['الأشواط', sets], ...(bo3 ? [['فوز 2 - 0', w20], ['فوز 2 - 1', w21]] : [['الانتصارات', clean], ['التعادلات', draws]]), ['الانسحابات', ff]],
         period: allTimed && allKeys.length > 1 ? `من ${nightLabel(allKeys[0])} إلى ${nightLabel(allKeys[allKeys.length - 1])}` : '',
         span: allTimed && allKeys.length > 1 ? hvSpan(allKeys[0], allKeys[allKeys.length - 1]) : '',
         records: R, council, clinchDay };
@@ -11553,16 +11613,17 @@ function buildLeagueStandingsCanvas() {
     // ===== 5.7 — صور الدوري المكتمل من «السجل» (قراءة فقط): يُركَّب الدوري المحفوظ مكان الحالي داخل نسخة مؤقتة متزامنة،
     // تُحسب منها البيانات واللوحة بنفس دوال الدوري المعتمدة، ثم تُعاد الحالة كما هي قبل أي انتظار (لا حفظ ولا تخزين ولا نشر أثناءها).
     function withHistoryLeague(t, fn) {
-      const S = { leagueMatches, leaguePlayers, leagueExcluded, leagueStarted, leagueCompleted, leagueTournamentId, leagueFixtureError, leagueCurrentRound }, at = {};
+      const S = { leagueMatches, leaguePlayers, leagueExcluded, leagueStarted, leagueCompleted, leagueTournamentId, leagueFixtureError, leagueCurrentRound, leagueSystem }, at = {};
       try {
         leagueMatches = (t.matches || []).map(h => { if (h.at) at[h.id] = h.at;
           return { id: h.id, round: Number(String(h.roundName || '').replace(/[^\d]/g, '')) || 1, playerA: h.team1, playerB: h.team2, scoreA: Number(h.scoreA), scoreB: Number(h.scoreB),
             status: 'completed', result: h.result, ...(h.forfeit ? { forfeit: h.winner === h.team1 ? 'B' : 'A' } : {}), ...(h.mp ? { mp: h.mp } : {}) }; });
         leagueExcluded = (t.excluded || []).slice(); leaguePlayers = (t.participants || []).concat(leagueExcluded);
         leagueStarted = true; leagueCompleted = true; leagueFixtureError = null; leagueTournamentId = t.id; leagueCurrentRound = 1; __lgAtOverride = at;
+        leagueSystem = t.system === 'bo3' ? 'bo3' : 'fixed2';   // 6.0: الدوري المحفوظ بنظامه
         return fn();
       } finally {
-        ({ leagueMatches, leaguePlayers, leagueExcluded, leagueStarted, leagueCompleted, leagueTournamentId, leagueFixtureError, leagueCurrentRound } = S); __lgAtOverride = null;
+        ({ leagueMatches, leaguePlayers, leagueExcluded, leagueStarted, leagueCompleted, leagueTournamentId, leagueFixtureError, leagueCurrentRound, leagueSystem } = S); __lgAtOverride = null;
       }
     }
     async function exportHistoryLeagueStandings(t) {
@@ -12563,7 +12624,7 @@ function buildLeagueStandingsCanvas() {
     // لكل وسام شكل «ميدالية» خاص لا يُستخدم لغيره: ذهبي (إنجاز دائم) · فضي (بلغ النخبة) · إسبريسو (حامل رقم: لقب يُدافَع عنه وينتقل لمن يكسره)
     const HONOR_DEFS = [
       // 5.5 — الأوسمة النادرة (lv 'r'): ميدالية مثمّنة بمينا ياقوتية، وصف خاص أعلى الأوسمة. العتبات فوق أعلى ما بلغه أي لاعب في المجلس.
-      { k: 'perfect', ic: 'star8', name: 'الدوري المثالي', how: 'الفوز بالدوري بكل مبارياته، دون أي خسارة أو تعادل.', lv: 'r', rare: true },
+      { k: 'perfect', ic: 'star8', name: 'الدوري المثالي', how: 'الفوز بالدوري بكل مبارياته، دون أي خسارة أو تعادل. وفي دوري أفضل من 3: بكل مبارياته 2 - 0.', lv: 'r', rare: true },
       { k: 'golden', ic: 'cupx', name: 'البطل الذهبي', how: 'الفوز بالدوري دون أي خسارة طوال البطولة.', lv: 'r', rare: true },   // 5.6: نادر بنفس الميدالية الياقوتية
       { k: 'fort', ic: 'fort', name: 'الحصن', how: 'خوض 30 مباراة متتالية دون أي خسارة.', lv: 'r', rare: true },
       { k: 'reign', ic: 'crowncup', name: 'الهيمنة', how: 'تحقيق 8 ألقاب متتالية في بطولات المجلس.', lv: 'r', rare: true },
@@ -12586,7 +12647,7 @@ function buildLeagueStandingsCanvas() {
       const by = stats.titlesBy || {}, H = [], D = HONOR_DEF;
       const add = (k, t, s) => H.push({ k, ic: D[k].ic, num: D[k].num || '', t: t || D[k].name, s: s || '', lv: D[k].lv });
       // 5.5: النادرة أولًا
-      const perfs = (C.titles || []).map(x => x.t && x.t.mode === 'league' ? leagueGoldenOf(x.t) : null).filter(g => g && !g.d);
+      const perfs = (C.titles || []).map(x => x.t && x.t.mode === 'league' ? leagueGoldenOf(x.t) : null).filter(leaguePerfectOf);
       if (perfs.length) add('perfect', '', perfs.length === 1 ? `فوز ${perfs[0].w} من ${perfs[0].w}` : perfs.length === 2 ? 'مرتان' : `${perfs.length} مرات`);
       const golds = (C.titles || []).filter(x => x.t && x.t.mode === 'league' && leagueGoldenOf(x.t)).length;
       if (golds) add('golden', '', golds === 1 ? 'دوري بلا خسارة' : golds === 2 ? 'مرتان بلا خسارة' : `${golds} ${golds <= 10 ? 'مرات' : 'مرة'} بلا خسارة`);
@@ -12697,7 +12758,7 @@ function buildLeagueStandingsCanvas() {
           if (g.k === 'all' && g.missKind !== ctx.mode) return;
           if (g.k === 'duo' && !mates.includes(g.partner)) return;
         }
-        const how = TITLE_GOALS.has(g.k) ? 'التتويج باللقب' : g.k === 'r-clean' ? 'فوز نظيف' : (g.k === 'r-unb' || g.k === 'fort') && lg ? 'فوز أو تعادل' : 'فوز';
+        const how = TITLE_GOALS.has(g.k) ? 'التتويج باللقب' : g.k === 'r-clean' ? 'فوز نظيف' : (g.k === 'r-unb' || g.k === 'fort') && lg && !leagueBo3() ? 'فوز أو تعادل' : 'فوز';   // 6.0: لا تعادل في أفضل من 3
         out.push({ who: n, t: g.t, rec: !!g.recK, recTxt: g.recTxt, how });
       }));
       side(mA, mA); side(mB, mB);
@@ -12788,7 +12849,7 @@ function buildLeagueStandingsCanvas() {
       if (k === 'treble') { let r = 0; for (const x of asc) { r = x.res[0] === 'ch' ? r + 1 : 0; if (r === 3) return x.t.date; } return null; }
       if (k === 'all') { const s = new Set(); for (const x of T) { s.add(x.t.mode === 'single' ? 's' : x.t.mode === 'league' ? 'l' : 't'); if (s.size === 3) return x.t.date; } return null; }
       if (k === 'duo') { const c = {}; for (const x of T) { if (x.t.mode === 'single' || x.t.mode === 'league') continue; for (const m of historyMembers(x.t, x.t.champion)) { if (m === p.name) continue; c[m] = (c[m] || 0) + 1; if (c[m] === 2) return x.t.date; } } return null; }
-      if (k === 'perfect') { const x = LG.find(x => (g => g && !g.d)(leagueGoldenOf(x.t))); return x ? x.t.date : null; }
+      if (k === 'perfect') { const x = LG.find(x => leaguePerfectOf(leagueGoldenOf(x.t))); return x ? x.t.date : null; }
       if (k === 'reign') { let r = 0; for (const x of asc) { r = x.res[0] === 'ch' ? r + 1 : 0; if (r === 8) return x.t.date; } return null; }
       if (k === 'master') { const x = (p.points || []).find(x => x.r >= 1300); return x ? x.date : null; }
       if (k === 'fort') { let run = 0; for (const e of honorSeqDated(p.name)) { run = e.r === 'l' ? 0 : run + 1; if (run === 30) return e.date; } return null; }
@@ -13271,7 +13332,7 @@ function buildLeagueStandingsCanvas() {
         const ptsW = n => `${n} ${n === 1 ? 'نقطة' : n === 2 ? 'نقطتان' : n >= 3 && n <= 10 ? 'نقاط' : 'نقطة'}`;
         const top = (standings || []).filter(r => !r.excluded).slice(0, 3), c = top[0], full = getExportCenterSnapshot().completed;
         await renderAchievementCanvas([{ rank: 1, name: c.name, cup: true, final: true, champ: { title: champTitle('league', liveChampRec('league'), !!gold), golden: !!gold, parts: [c.name], meta: !full && earlyLine ? CLINCH_LINE : ptsW(c.points),
-          sub: gold ? goldenLine(gold) : (!full && earlyLine) ? earlyLine : `فوز ${c.wins} · تعادل ${c.draws} · خسارة ${c.losses}`,
+          sub: gold ? goldenLine(gold) : (!full && earlyLine) ? earlyLine : leagueWDL(c),
           rest: [] } }], 'الدوري', '', title, `League-${kind}-Final.png`);   // 5.2: صورة البطل للبطل وحده (المركزان في «منصة التتويج» و«حصاد الدوري»)
         return;
       }
@@ -14904,15 +14965,16 @@ function buildLeagueStandingsCanvas() {
         const nP = (t.participants || []).length, nM = (t.matches || []).length;
         const partW = t.mode === 'fixed' ? cnt(nP, 'فريق واحد', 'فريقان', 'فرق', 'فريقًا') : cnt(nP, 'لاعب واحد', 'لاعبان', 'لاعبين', 'لاعبًا');
         const cust = histCustomName(t);   // 7.3: العنوان رقم البطولة، والاسم الخاص (إن وُجد) سطر تحته
-        let h = `<div class="ht${lg ? ' lg' : ''}"><div class="ht-head"><div class="ht-title"><span class="ic ic-${md[0]}" aria-hidden="true"></span><h3 id="pfName">${H(histNumberTitle(t))}</h3></div>
+        const nd = lg && t.system === 'bo3';   // 6.0: دوري أفضل من 3 بلا عمود تعادل
+        let h = `<div class="ht${lg ? ' lg' : ''}${nd ? ' nd' : ''}"><div class="ht-head"><div class="ht-title"><span class="ic ic-${md[0]}" aria-hidden="true"></span><h3 id="pfName">${H(histNumberTitle(t))}</h3></div>
           <div class="ht-meta">${H(fmtDayDate(t.date))} · ${partW} · ${cnt(nM, 'مباراة واحدة', 'مباراتان', 'مباريات', 'مباراة')}</div>${cust ? `<div class="ht-name">${H(cust)}</div>` : ''}</div>`;
         if (lg) {
           const rows = leagueTable(t), c = rows[0];
           const gd = leagueGoldenOf(t);
-          if (c) h += `<section class="st-last kc ht-card${gd ? ' kc-gold' : ''}" data-shine="${H(t.id)}">${champCardHTML(gd ? 'البطل الذهبي' : 'بطل الدوري', names(t, c.name), `${c.pts} ${ptsW(c.pts)}`, gd ? goldenLine(gd) : `فوز ${c.w} · تعادل ${c.d} · خسارة ${c.l}`)}</section>`;
+          if (c) h += `<section class="st-last kc ht-card${gd ? ' kc-gold' : ''}" data-shine="${H(t.id)}">${champCardHTML(gd ? 'البطل الذهبي' : 'بطل الدوري', names(t, c.name), `${c.pts} ${ptsW(c.pts)}`, gd ? goldenLine(gd) : wdlLine(c.w, c.d, c.l, t.system === 'bo3'))}</section>`;
           h += `<div class="ht-sec"><div class="ht-sec-h">الترتيب النهائي</div><div class="ht-tbl" role="table">
-            <div class="ht-tr hd" role="row"><span class="rk">#</span><span class="pn">اللاعب</span><span>لعب</span><span>ف</span><span>ت</span><span>خ</span><span>الفارق</span><span class="pt">النقاط</span></div>` +
-            rows.map(r => { const df = r.f - r.a; return `<div class="ht-tr${r.rank === 1 ? ' one' : ''}" role="row"><span class="rk">${r.rank}</span><span class="pn">${names(t, r.name)}</span><span>${r.p}</span><span>${r.w}</span><span>${r.d}</span><span>${r.l}</span><span class="df ${df > 0 ? 'up' : df < 0 ? 'dn' : ''}"><bdi dir="ltr">${df > 0 ? '+' : ''}${df}</bdi></span><span class="pt">${r.pts}</span></div>`; }).join('') +
+            <div class="ht-tr hd" role="row"><span class="rk">#</span><span class="pn">اللاعب</span><span>لعب</span><span>ف</span>${nd ? '' : '<span>ت</span>'}<span>خ</span><span>الفارق</span><span class="pt">النقاط</span></div>` +
+            rows.map(r => { const df = r.f - r.a; return `<div class="ht-tr${r.rank === 1 ? ' one' : ''}" role="row"><span class="rk">${r.rank}</span><span class="pn">${names(t, r.name)}</span><span>${r.p}</span><span>${r.w}</span>${nd ? '' : `<span>${r.d}</span>`}<span>${r.l}</span><span class="df ${df > 0 ? 'up' : df < 0 ? 'dn' : ''}"><bdi dir="ltr">${df > 0 ? '+' : ''}${df}</bdi></span><span class="pt">${r.pts}</span></div>`; }).join('') +
             `</div>${(t.excluded || []).length ? `<p class="ht-note">مستبعد من الدوري: ${t.excluded.map(H).join('، ')}</p>` : ''}</div>`;
         } else {
           const fs = t.finalScore || {}, hasSc = fs.winner != null && fs.loser != null;
@@ -15005,7 +15067,7 @@ function buildLeagueStandingsCanvas() {
           title = `مباراة ${(String(m.id).match(/M(\d+)$/) || [])[1] || ''}`; sub = `الجولة ${m.round}`;
           draw = d.result === 'draw';
           outcome = isLeagueMatchAnnulled(m) ? `ملغاة · ${leagueExcluded.find(n => n === m.playerA || n === m.playerB)} مستبعد من الدوري` : m.forfeit ? `فاز ${m.forfeit === 'A' ? m.playerB : m.playerA} ب${m.auto ? 'الاستبعاد' : 'الانسحاب'} · ${m.auto ? 'استُبعد' : 'انسحب'} ${m.forfeit === 'A' ? m.playerA : m.playerB}`
-            : draw ? 'تعادل · نقطة لكل لاعب' : `الفائز: ${d.result === 'A' ? m.playerA : m.playerB} · 3 نقاط`;
+            : draw ? 'تعادل · نقطة لكل لاعب' : Math.min(d.pointsA, d.pointsB) ? `الفائز: ${d.result === 'A' ? m.playerA : m.playerB} · نقطتان · ونقطة لـ ${d.result === 'A' ? m.playerB : m.playerA}` : `الفائز: ${d.result === 'A' ? m.playerA : m.playerB} · 3 نقاط`;   // 6.0: 2 - 1 في أفضل من 3
           locked = isLeagueLocked();
           const an = isLeagueMatchAnnulled(m);   // الملغاة لا تعرض نتيجتها (لا تُحسب) ولا تُعدَّل
           if (an) { voided = true; draw = true; }
@@ -15107,7 +15169,7 @@ function buildLeagueStandingsCanvas() {
         let v = ''; try { v = String(localStorage.getItem(fmtKey(mode)) || ''); } catch (e) {}
         const m = /^w(\d{1,2})$/.exec(v); if (m && +m[1] >= 1) return +m[1];
         return v === '5' ? 3 : 2; }
-      function bestOf(mode) { mode = mode || currentMode; return mode === 'league' ? 2 : 2 * winsOf(mode) - 1; }
+      function bestOf(mode) { mode = mode || currentMode; return mode === 'league' ? (leagueBo3() ? 3 : 2) : 2 * winsOf(mode) - 1; }   // 6.0: الدوري الجديد أفضل من 3
       // لغة النظام الوحيدة (4.8): عدد أشواط الفوز، بلا «أفضل من». العدد والمعدود: شوط واحد · شوطان · 3–10 أشواط · 11 شوطًا فأكثر
       const winsName = n => n === 1 ? 'شوط واحد' : n === 2 ? 'شوطان' : n <= 10 ? `${n} أشواط` : `${n} شوطًا`;
       const winsTxt = n => n === 1 ? 'شوطًا واحدًا' : n === 2 ? 'شوطين' : n <= 10 ? `${n} أشواط` : `${n} شوطًا`;
@@ -15123,7 +15185,7 @@ function buildLeagueStandingsCanvas() {
       }
       const games = mp => (mp && Array.isArray(mp.g) ? mp.g : []);
       function count(mp) { const c = { a: 0, b: 0 }; games(mp).forEach(x => { if (x.w === 'a') c.a++; else if (x.w === 'b') c.b++; }); return c; }
-      function decided(kind, mp, bo) { const c = count(mp); return kind === 'lg' ? c.a + c.b >= 2 : Math.max(c.a, c.b) >= Math.ceil((bo || bestOf()) / 2); }
+      function decided(kind, mp, bo) { const c = count(mp); return kind === 'lg' && !leagueBo3() ? c.a + c.b >= 2 : Math.max(c.a, c.b) >= Math.ceil((bo || bestOf()) / 2); }   // 6.0: الدوري الجديد يُحسم ببلوغ شوطين
       // الأحداث بلغة ثابتة: تقدّم · عادل · وسّع الفارق · قلّص · حسم (finished: آخر شوط حسم المباراة فعلًا)
       function steps(mp, A, B, finished) {
         const out = [], g = games(mp); let a = 0, b = 0;
@@ -15246,9 +15308,9 @@ function buildLeagueStandingsCanvas() {
       const getM = (kind, id) => kind === 'ko' ? bracketState[id] : leagueMatches.find(x => x.id === id);
       const namesOf = (kind, m) => kind === 'ko' ? [getDisplayTeamName(m.team1), getDisplayTeamName(m.team2)] : [m.playerA, m.playerB];
       const isDone = (kind, m) => kind === 'ko' ? !!m.winner : isLeagueMatchCompleted(m);
-      const boOf = kind => kind === 'lg' ? 2 : MP.bestOf();
+      const boOf = kind => kind === 'lg' ? (leagueBo3() ? 3 : 2) : MP.bestOf();
       const titleOf = (kind, m) => kind === 'ko' ? (isFinalMatch(m) ? 'المباراة النهائية' : `مباراة ${m.matchNumber}`) : 'مباراة الدوري';
-      const subOf = (kind, m) => (kind === 'ko' ? cleanRound(m.roundName) : `الجولة ${m.round}`) + ' · ' + (kind === 'lg' ? 'شوطان' : MP.fmt().label);
+      const subOf = (kind, m) => (kind === 'ko' ? cleanRound(m.roundName) : `الجولة ${m.round}`) + ' · ' + (kind === 'lg' ? (leagueBo3() ? 'الفوز بشوطين' : 'شوطان') : MP.fmt().label);
       const isLocked = kind => { try { return kind === 'ko' ? !!getVerifiedTournamentChampion() : !!leagueCompleted; } catch (e) { return false; } };
       let cur = null;   // { kind, id, mode: 'rec' (مباراة لم تُحسم: كل شوط يُحفظ فورًا) | 'edit' (مسودة لمباراة محسومة), draft, ffOpen, pending (الشوط الحاسم بانتظار الاعتماد) }
 
@@ -15401,9 +15463,10 @@ function buildLeagueStandingsCanvas() {
       const needOf = () => Math.ceil(MP.bestOf() / 2);
       const numOf = inp => { const v = parseInt(inp.value, 10); return Number.isInteger(v) && v > 0 ? v : 0; };
       const otherOf = inp => inp === scoreInputA ? scoreInputB : scoreInputA;
-      const capOf = inp => { const o = numOf(otherOf(inp)); if (isLgModal()) return Math.max(0, 2 - o); const n = needOf(); return o >= n ? n - 1 : n; };
+      const lgBo3 = () => isLgModal() && leagueBo3();   // 6.0: الدوري الجديد كالفردي والفرق بشوطين للفوز
+      const capOf = inp => { const o = numOf(otherOf(inp)); if (isLgModal() && !lgBo3()) return Math.max(0, 2 - o); const n = lgBo3() ? 2 : needOf(); return o >= n ? n - 1 : n; };
       const plusOf = inp => inp && inp.parentNode ? inp.parentNode.querySelector('.score-btn[aria-label="زيادة"]') : null;
-      const completeNow = () => { const a = numOf(scoreInputA), b = numOf(scoreInputB); if (isLgModal()) return a + b === 2; const n = needOf(); return Math.max(a, b) === n && Math.min(a, b) < n; };
+      const completeNow = () => { const a = numOf(scoreInputA), b = numOf(scoreInputB); if (isLgModal() && !lgBo3()) return a + b === 2; const n = lgBo3() ? 2 : needOf(); return Math.max(a, b) === n && Math.min(a, b) < n; };
       const hintEl = document.getElementById('leagueScoreHint');
       function syncCap() {
         if (scoreModalE.style.display !== 'flex') return;
@@ -15438,8 +15501,10 @@ function buildLeagueStandingsCanvas() {
         const kind = lg ? 'lg' : 'ko', id = lg ? leagueScoreMatchId : currentScoreMatchId, m = id != null ? getM(kind, id) : null; if (!m) return;
         const a = parseInt(scoreInputA.value, 10), b = parseInt(scoreInputB.value, 10);
         // 3.6: الدوري شوطان (2 - 0 أو 1 - 1)؛ فحص قبل الحفظ فقط — حساب النتيجة والنقاط لا يُمس، والانسحاب (2 - 0) ضمنها
-        if (lg && !leagueForfeitSel && Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b >= 0 && !((a === 2 && b === 0) || (a === 0 && b === 2) || (a === 1 && b === 1))) {
-          e.stopImmediatePropagation(); e.preventDefault(); uiToast('مباراة الدوري شوطان: النتيجة 2 - 0 أو 1 - 1', 'warn'); return;
+        if (lg && !leagueForfeitSel && Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b >= 0 && !(leagueBo3()
+            ? Math.max(a, b) === 2 && Math.min(a, b) <= 1   // 6.0: أفضل من 3 — 2 - 0 أو 2 - 1
+            : (a === 2 && b === 0) || (a === 0 && b === 2) || (a === 1 && b === 1))) {
+          e.stopImmediatePropagation(); e.preventDefault(); uiToast(leagueBo3() ? 'مباراة الدوري أفضل من 3: النتيجة 2 - 0 أو 2 - 1' : 'مباراة الدوري شوطان: النتيجة 2 - 0 أو 1 - 1', 'warn'); return;
         }
         if (!lg && !koForfeitSel && Number.isInteger(a) && Number.isInteger(b) && a !== b) {
           const bo = MP.bestOf(), n = Math.ceil(bo / 2);
@@ -15911,10 +15976,10 @@ function buildLeagueStandingsCanvas() {
             const pill = x.excluded ? '<span class="lgc-pill ex">مستبعد</span>' : nf ? `<span class="lgc-pill">انسحاب ${nf}</span>` : '';
             return `<button type="button" class="lgc-row${top && !x.excluded ? ' rank-' + x.rank : ''}${x.excluded ? ' excluded' : ''}" data-player="${leagueEscape(x.name)}" aria-label="${leagueEscape(x.name)}: ${x.excluded ? 'مستبعد' : 'المركز ' + x.rank}، ${arPointsN(x.points)}">
               <span class="r"><span class="rk">${x.excluded ? '—' : top ? `<span class="rank-badge rb-${x.rank}"><span class="tx">${x.rank}</span></span>` : x.rank}</span>${hasMv && !x.excluded ? `<span class="mv${dlt > 0 ? ' up' : dlt < 0 ? ' down' : ' same'}"${dlt ? ` aria-label="${dlt > 0 ? 'تقدّم' : 'تراجع'} ${Math.abs(dlt)}"` : ''}>${dlt ? `<i aria-hidden="true"></i><b>${Math.abs(dlt)}</b>` : '–'}</span>` : ''}</span>
-              <span class="n"><b>${leagueEscape(x.name)}${pill}</b>${leagueFormHTML(leagueFormOf(x.name, formAt))}<small>ف ${x.wins}\u2009·\u2009ت ${x.draws}\u2009·\u2009خ ${x.losses} <i class="sep"></i> له ${x.setsFor}\u2009·\u2009عليه ${x.setsAgainst}</small></span>
+              <span class="n"><b>${leagueEscape(x.name)}${pill}</b>${leagueFormHTML(leagueFormOf(x.name, formAt))}<small>ف ${x.wins}\u2009·\u2009${leagueBo3() && !x.draws ? '' : `ت ${x.draws}\u2009·\u2009`}خ ${x.losses} <i class="sep"></i> له ${x.setsFor}\u2009·\u2009عليه ${x.setsAgainst}</small></span>
               <span class="c">${x.played}</span><span class="c sd ${sd > 0 ? 'up' : sd < 0 ? 'down' : ''}"><bdi dir="ltr">${sd > 0 ? '+' + sd : sd}</bdi></span><span class="pts">${x.points}</span></button>`; }).join('');
         box.addEventListener('click', e => { const b = e.target.closest('.lgc-row'); if (b) openLeaguePlayerHistory(b.dataset.player); });
-        const legend = document.createElement('div'); legend.className = 'lgc-legend'; legend.innerHTML = '<span class="key">ف = فوز · ت = تعادل · خ = خسارة</span><span class="key">له/عليه = الأشواط · الفارق = فارق الأشواط</span><span class="hint">اضغط على اللاعب لعرض سجله</span>';
+        const legend = document.createElement('div'); legend.className = 'lgc-legend'; legend.innerHTML = (leagueBo3() ? `<span class="key lgc-sys">${LEAGUE_BO3_RULE}</span><span class="key">ف = فوز · خ = خسارة</span>` : '<span class="key">ف = فوز · ت = تعادل · خ = خسارة</span>') + '<span class="key">له/عليه = الأشواط · الفارق = فارق الأشواط</span><span class="hint">اضغط على اللاعب لعرض سجله</span>';
         const title = el.querySelector('.league-section-title'); (title ? title.after(box) : el.prepend(box)); box.after(legend);
         return r;
       };
@@ -16097,20 +16162,26 @@ function buildLeagueStandingsCanvas() {
         const direct = (() => {
           const ms = leagueMatches.filter(m => !isLeagueMatchSettled(m) && (m.playerA === L.name || m.playerB === L.name))
             .map(m => m.playerA === L.name ? m.playerB : m.playerA).filter(o => rivals.some(r => r.name === o));
-          if (!ms.length || ms.length > 11) return null;   // 3^11 حالة حدًا أعلى للبحث
+          const OC = leagueOutcomes(), K = OC.length;   // 6.0: نتائج النظام (فوز/تعادل/خسارة، أو 2 - 0 · 2 - 1 · 1 - 2 · 0 - 2)
+          if (!ms.length || ms.length > (K > 3 ? 8 : 11)) return null;   // 3^11 (أو 4^8 في أفضل من 3) حالة حدًا أعلى للبحث
           const other = L.left - ms.length, maxBase = {}; rivals.forEach(r => { maxBase[r.name] = r.max - 3 * ms.filter(o => o === r.name).length; });
-          let bestT = Infinity, bestV = null; const v = new Array(ms.length).fill(0), PTS = [3, 1, 0], GIVE = [0, 1, 3];   // نتيجة المتصدر: 0 فوز · 1 تعادل · 2 خسارة
-          const N = Math.pow(3, ms.length);
+          let bestT = Infinity, bestV = null; const v = new Array(ms.length).fill(0), PTS = OC.map(o => o.p), GIVE = OC.map(o => o.o);   // نتيجة المتصدر: 0 فوز · 1 تعادل · 2 خسارة
+          const N = Math.pow(K, ms.length);
           for (let c = 0; c < N; c++) {
             let x = c, own = 0; const mx = Object.assign({}, maxBase);
-            for (let i = 0; i < ms.length; i++) { v[i] = x % 3; x = (x - v[i]) / 3; own += PTS[v[i]]; mx[ms[i]] += GIVE[v[i]]; }
+            for (let i = 0; i < ms.length; i++) { v[i] = x % K; x = (x - v[i]) / K; own += PTS[v[i]]; mx[ms[i]] += GIVE[v[i]]; }
             const top = Math.max(...rivals.map(r => mx[r.name])), rest = Math.max(0, top + 1 - L.points - own);
             if (rest > 3 * other) continue;
             const t = own + rest; if (t < bestT || (t === bestT && own < bestV.own)) { bestT = t; bestV = { own, res: v.slice() }; }
           }
           if (!bestV) return null;
-          const wins = [], draws = []; ms.forEach((o, i) => { if (bestV.res[i] === 0) wins.push(o); else if (bestV.res[i] === 1) draws.push(o); });
-          return { need: bestT, wins, draws };
+          const wins = [], draws = [];
+          if (K > 3) {   // 6.0: w2 فوزه 2 - 0 · wins فوزه بأي نتيجة · draws (هنا) أخذه شوطًا على الأقل
+            const w2 = []; ms.forEach((o, i) => { const r = bestV.res[i]; if (r === 0) w2.push(o); else if (r === 1) wins.push(o); else if (r === 2) draws.push(o); });
+            return { need: bestT, wins, draws, w2, n: w2.length + wins.length + draws.length };
+          }
+          ms.forEach((o, i) => { if (bestV.res[i] === 0) wins.push(o); else if (bestV.res[i] === 1) draws.push(o); });
+          return { need: bestT, wins, draws, n: wins.length + draws.length };
         })();
         const selfOk = need <= 3 * L.left || !!direct;
         // المرحلة = الأكثر تقدمًا بين قراءتين: عدد المنافسين، وقرب المتصدر من الضمان بنتائجه وحدها (3 انتصارات أو أقل · ثم 3 نقاط أو أقل)
@@ -16118,7 +16189,7 @@ function buildLeagueStandingsCanvas() {
         const eff = need <= 3 * L.left ? need : direct ? direct.need : need;   // أقرب طريق مضمون: بأي نتائج، أو بمواجهاته المباشرة إن لم يكفِ غيرها
         const byNeed = !selfOk ? 1 : eff <= 3 ? 4 : eff <= 9 ? 3 : 1;
         const phase = clinched ? 5 : Math.max(byCount, byNeed);
-        rivals.forEach(r => { r.hot = r.max - L.points <= 2; });   // أي خسارة تخرجه: أقصاه ينقص 3 فيصبح دون نقاط المتصدر
+        rivals.forEach(r => { r.hot = r.max - L.points <= (leagueBo3() ? 1 : 2); });   // أي خسارة تخرجه: أقصاه ينقص 3 (وفي أفضل من 3: نقطتين على الأقل) فيصبح دون نقاط المتصدر
         rivals.sort((a, b) => b.max - a.max); out.sort((a, b) => b.max - a.max);   // sort ثابت: عند التساوي يبقى ترتيب الدوري
         // 4.7 — سباق اللقب من جهة المنافس: ماذا يحتاج كل منافس ليتجاوز صاحب المركز (قراءة فقط، بقاعدة الترتيب نفسها)
         // انتهت مباريات صاحب المركز: بحث في كل تركيبات نتائج المنافس (فوز 2 - 0 · تعادل 1 - 1 · خسارة 0 - 2) بالنقاط ثم فارق الأشواط ثم المجموع،
@@ -16132,6 +16203,15 @@ function buildLeagueStandingsCanvas() {
         rivals.forEach(r => {
           if (!L.left) {
             const n = r.left, ways = [], tw = fullTieWin(r);
+            if (leagueBo3()) {   // 6.0: a فوز 2 - 0 · b فوز 2 - 1 · c خسارة 1 - 2 · والبقية 0 - 2؛ الحدود الدنيا فقط (كل نتيجة أعلى تكفي أيضًا)
+              for (let a = 0; a <= n; a++) for (let b = 0; a + b <= n; b++) for (let c = 0; a + b + c <= n; c++) {
+                const l = n - a - b - c, pts = r.points + 3 * a + 2 * b + c, gd = r.gd + 2 * a + b - c - 2 * l, sf = r.sf + 2 * a + 2 * b + c;
+                const above = pts > L.points || (pts === L.points && (gd > L.gd || (gd === L.gd && (sf > L.sf || (sf === L.sf && tw)))));
+                if (above && !ways.some(x => x.a <= a && x.a + x.b <= a + b && x.a + x.b + x.c <= a + b + c)) ways.push({ a, b, c, w: a + b, d: c, n, tie: pts === L.points });
+              }
+              r.chase = ways.length ? { kind: 'exact', ways: ways.slice(0, 2) } : { kind: 'none' };
+              return;
+            }
             for (let w = 0; w <= n; w++) for (let d = 0; w + d <= n; d++) {
               const l = n - w - d, pts = r.points + 3 * w + d, gd = r.gd + 2 * w - 2 * l, sf = r.sf + 2 * w + d;
               const above = pts > L.points || (pts === L.points && (gd > L.gd || (gd === L.gd && (sf > L.sf || (sf === L.sf && tw)))));
@@ -16141,7 +16221,7 @@ function buildLeagueStandingsCanvas() {
           } else {
             const h = h2hLeft(r), mOwn = L.left - h, lBest = L.points + 3 * mOwn;
             if (r.max > lBest) r.chase = { kind: 'own', h };
-            else { const drop = lBest - r.max + 1; r.chase = drop <= 3 * mOwn ? { kind: 'stumble', l: Math.ceil(drop / 3), d: Math.ceil(drop / 2) <= mOwn ? Math.ceil(drop / 2) : 0, h } : { kind: 'tieOnly', h }; }
+            else { const drop = lBest - r.max + 1; r.chase = drop <= 3 * mOwn ? { kind: 'stumble', l: Math.ceil(drop / 3), d: Math.ceil(drop / 2) <= mOwn ? Math.ceil(drop / 2) : 0, h, ...(leagueBo3() ? { drop } : {}) } : { kind: 'tieOnly', h }; }   // 6.0: في أفضل من 3 d = خسارات بأي نتيجة
           }
         });
         const chaseRows = !L.left || rivals.length <= 3;   // سطور «ماذا يحتاج» في المراحل الأخيرة فقط (أو حين ينتهي صاحب المركز)
@@ -16184,9 +16264,17 @@ function buildLeagueStandingsCanvas() {
         const { k, secured, L, rivals, out, need, selfOk, phase, cl, direct, anyOk, chaseRows } = R, G = GOAL[k];
         // 4.7: عبارات ما يحتاجه المنافس
         const cntW = (w, d) => [w && (w === 1 ? 'فوز' : w === 2 ? 'فوزين' : `${w}\u00A0انتصارات`), d && (d === 1 ? 'تعادل' : d === 2 ? 'تعادلين' : `${d}\u00A0تعادلات`)].filter(Boolean).join(' و');   // الرقم ووحدته لا ينفصلان
+        // 6.0 — أفضل من 3: «فوز 2 - 0» · «فوز» (بأي نتيجة) · «خسارة 1 - 2» (شوط على الأقل)، والنتيجة لا تنفصل عن وحدتها
+        const SC = (x, y) => `${x}\u00A0-\u00A0${y}`, nWin = n => n === 1 ? 'فوز' : n === 2 ? 'فوزين' : `${n}\u00A0انتصارات`, nLoss = n => n === 1 ? 'خسارة' : n === 2 ? 'خسارتين' : `${n}\u00A0خسارات`;
+        // c: شوط على الأقل في مباراة (خسارة 1 - 2 أو أفضل) — «شوط» · «شوط في مباراتين» · «شوط في 3 مباريات»
+        const nShot = n => n === 1 ? 'شوط' : n === 2 ? 'شوط في مباراتين' : `شوط في ${n}\u00A0${n <= 10 ? 'مباريات' : 'مباراة'}`;
+        const bo3W = x => [x.a && `${nWin(x.a)}\u00A0${SC(2, 0)}`, x.b && nWin(x.b), x.c && nShot(x.c)].filter(Boolean).join(' و');
+        const wayW = x => 'a' in x ? bo3W(x) : cntW(x.w, x.d);
         const fromN = n => n === 1 ? 'في مباراته الأخيرة' : n === 2 ? 'من مباراتيه المتبقيتين' : `من ${n}\u00A0مباريات متبقية`;
-        const reqTxt = c => c.ways.map(x => cntW(x.w, x.d)).join(' أو ') + ' ' + fromN(c.ways[0].n);
-        const stumbleTxt = c => [c.l && (c.l === 1 ? 'خسارة' : c.l === 2 ? 'خسارتين' : `${c.l}\u00A0خسارات`), c.d && (c.d === 1 ? 'تعادل' : c.d === 2 ? 'تعادلين' : `${c.d}\u00A0تعادلات`)].filter(Boolean).join(' أو ');
+        const reqTxt = c => c.ways.map(wayW).join(' أو ') + ' ' + fromN(c.ways[0].n);
+        // 6.0 — تعثّر المتصدر في أفضل من 3: شوط واحد ينقصه نقطة (2 - 1)، والخسارة نقطتين على الأقل، و0 - 2 ثلاثًا
+        const stumbleBo3 = c => c.drop === 1 ? 'خسارة شوط' : c.d && c.d !== c.l ? `${nLoss(c.l)}\u00A0${SC(0, 2)} أو ${nLoss(c.d)}` : nLoss(c.l);
+        const stumbleTxt = c => 'drop' in c ? stumbleBo3(c) : [c.l && (c.l === 1 ? 'خسارة' : c.l === 2 ? 'خسارتين' : `${c.l}\u00A0خسارات`), c.d && (c.d === 1 ? 'تعادل' : c.d === 2 ? 'تعادلين' : `${c.d}\u00A0تعادلات`)].filter(Boolean).join(' أو ');
         // سطر قصير لمن يستطيع التجاوز فقط؛ من أقصاه المساواة يكفيه عمود «الأقصى» وشارة «بلا هامش»
         const chaseLine = r => { const c = r.chase; if (!c) return '';
           if (c.kind === 'exact') return `يحتاج ${reqTxt(c)}`;
@@ -16200,7 +16288,8 @@ function buildLeagueStandingsCanvas() {
         const ptsN = n => n === 1 ? 'نقطة\u00A0واحدة' : n === 2 ? 'نقطتين' : n <= 10 ? `${n}\u00A0نقاط` : `${n}\u00A0نقطة`;   // الرقم ووحدته لا ينفصلان على سطرين
         const leftN = n => n === 1 ? 'مباراة واحدة متبقية' : n === 2 ? 'مباراتين متبقيتين' : n <= 10 ? `${n} مباريات متبقية` : `${n} مباراة متبقية`;
         const names = a => a.map(esc).join(' و');
-        const directTxt = d => `${d.wins.length ? `فوزه على ${names(d.wins)}` : ''}${d.wins.length && d.draws.length ? ' و' : ''}${d.draws.length ? `تعادله مع ${names(d.draws)}` : ''}`;
+        const directTxt = d => d.w2 ? [d.w2.length && `فوزه ${SC(2, 0)} على ${names(d.w2)}`, d.wins.length && `فوزه على ${names(d.wins)}`, d.draws.length && `أخذه شوطًا من ${names(d.draws)}`].filter(Boolean).join(' و')   // 6.0
+          : `${d.wins.length ? `فوزه على ${names(d.wins)}` : ''}${d.wins.length && d.draws.length ? ' و' : ''}${d.draws.length ? `تعادله مع ${names(d.draws)}` : ''}`;
         const say = phase === 5
           ? `حُسم لقب الدوري حسابيًا لصالح <b>${esc(L.name)}</b> قبل نهاية الدوري، ولم يعد بإمكان أي منافس اللحاق به.`
           : !L.left
@@ -16208,20 +16297,22 @@ function buildLeagueStandingsCanvas() {
               : `انتهت مباريات <b>${esc(L.name)}</b>، ويبقى اللقب له ما لم يبلغ أحد منافسيه ما يحتاجه أدناه.`)
             : anyOk
               ? `يحتاج <b>${esc(L.name)}</b> إلى <b class="k">${ptsN(need)}</b> من ${leftN(L.left)} لضمان اللقب حسابيًا، دون الاعتماد على نتائج المنافسين.`
-                + (direct && direct.wins.length + direct.draws.length <= 2 ? ` وتكفيه <b class="k">${ptsN(direct.need)}</b> إن كان منها ${directTxt(direct)} في ${direct.wins.length + direct.draws.length === 1 ? 'مواجهتهما' : 'المواجهات'} المباشرة.` : '')
+                + (direct && direct.n <= 2 ? ` وتكفيه <b class="k">${ptsN(direct.need)}</b> إن كان منها ${directTxt(direct)} في ${direct.n === 1 ? 'مواجهتهما' : 'المواجهات'} المباشرة.` : '')
               : direct
-                ? `يستطيع <b>${esc(L.name)}</b> ضمان اللقب حسابيًا بنتائجه وحدها بـ<b class="k">${ptsN(direct.need)}</b> من ${leftN(L.left)}، بشرط أن يكون منها ${direct.wins.length + direct.draws.length <= 3 ? directTxt(direct) : 'نتائج في مواجهاته المباشرة مع منافسيه'}${direct.wins.length + direct.draws.length <= 3 ? ' في المواجهات المباشرة' : ''}.`
+                ? `يستطيع <b>${esc(L.name)}</b> ضمان اللقب حسابيًا بنتائجه وحدها بـ<b class="k">${ptsN(direct.need)}</b> من ${leftN(L.left)}، بشرط أن يكون منها ${direct.n <= 3 ? directTxt(direct) : 'نتائج في مواجهاته المباشرة مع منافسيه'}${direct.n <= 3 ? ' في المواجهات المباشرة' : ''}.`
                 : `لا يستطيع <b>${esc(L.name)}</b> ضمان اللقب بنتائجه وحدها حتى الآن؛ أقصى ما يبلغه <b>${L.max}</b> نقطة، ويعتمد الحسم على نتائجه مع تعثّر منافسيه.`;
         const sayK = placeT(k, say);
         // تركيبات الضمان: للمطلوب «بأي نتائج» فقط (لا تعتمد على خصم بعينه)
         const ways = phase < 5 && L.left && anyOk ? getLeagueClinchScenarios(need, L.left) : [];
         const cnt = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n <= 10 ? few : many}`;
-        const wayTxt = x => [x.w && cnt(x.w, 'انتصار واحد', 'انتصاران', 'انتصارات', 'انتصارًا'), x.d && cnt(x.d, 'تعادل واحد', 'تعادلان', 'تعادلات', 'تعادلًا')].filter(Boolean).join(' و');   // حد أدنى: البقية بأي نتيجة
+        const wayTxt = x => 'a' in x   // 6.0: أفضل من 3 — «انتصار 2 - 0 وانتصاران وخسارة 1 - 2»
+          ? [x.a && `${cnt(x.a, 'انتصار واحد', 'انتصاران', 'انتصارات', 'انتصارًا')}\u00A0${SC(2, 0)}`, x.b && cnt(x.b, 'انتصار واحد', 'انتصاران', 'انتصارات', 'انتصارًا'), x.c && nShot(x.c)].filter(Boolean).join(' و')
+          : [x.w && cnt(x.w, 'انتصار واحد', 'انتصاران', 'انتصارات', 'انتصارًا'), x.d && cnt(x.d, 'تعادل واحد', 'تعادلان', 'تعادلات', 'تعادلًا')].filter(Boolean).join(' و');   // حد أدنى: البقية بأي نتيجة
         const waysHTML = ways.length ? `<div class="tr-ways${waysAll ? ' all' : ''}"><div class="tr-wh"><span>أقل ما يكفيه للضمان</span><small>والبقية بأي نتيجة</small></div>
           ${ways.map((x, i) => `<div class="tr-way${i >= 3 && !waysAll ? ' x' : ''}" aria-label="${wayTxt(x)}، والبقية بأي نتيجة: ${ptsN(x.pts)}"><span class="w">${wayTxt(x)}</span><span class="p">${x.pts}<small>${x.pts === 1 ? 'نقطة' : x.pts === 2 ? 'نقطتان' : x.pts <= 10 ? 'نقاط' : 'نقطة'}</small></span></div>`).join('')}
           ${ways.length > 3 ? `<button type="button" class="vm2-more tr-wmore" aria-expanded="${waysAll}">${waysAll ? 'عرض أقل' : `عرض الكل (${ways.length})`}</button>` : ''}</div>` : '';
         box.classList.toggle('open', open);
-        box.innerHTML = `<button type="button" class="tr-sum" aria-expanded="${open}"><span class="ic ic-flag" aria-hidden="true"></span><span class="t">${k ? `سباق ${G}` : 'سباق اللقب'}</span><span class="tr-ph p${phase}">${finishedLead ? PH_FIN : (k ? PH_PLACE : PH)[phase]}</span>${chev}<span class="sub"><span class="in">${phase === 5 ? `<b>${esc(L.name)}</b> · ${CLINCH_LINE}` : finishedLead ? (solo ? `<b>${esc(solo.name)}</b> يحتاج إلى <b class="k">${cntW(solo.chase.ways[0].w, solo.chase.ways[0].d)}</b> ${fromN(solo.chase.ways[0].n)}` : `انتهت مباريات <b>${esc(L.name)}</b> · ${PH_FIN}`) : selfOk ? (n => `<b>${esc(L.name)}</b> يحتاج ${n === 1 ? '<b class="k">نقطة واحدة</b>' : n === 2 ? '<b class="k">نقطتين</b>' : `<b class="k">${n}</b> ${n <= 10 ? 'نقاط' : 'نقطة'}`} للضمان`)(anyOk ? need : direct.need) : `<b>${esc(L.name)}</b> لا يضمنه بنتائجه وحدها`}</span></span></button>
+        box.innerHTML = `<button type="button" class="tr-sum" aria-expanded="${open}"><span class="ic ic-flag" aria-hidden="true"></span><span class="t">${k ? `سباق ${G}` : 'سباق اللقب'}</span><span class="tr-ph p${phase}">${finishedLead ? PH_FIN : (k ? PH_PLACE : PH)[phase]}</span>${chev}<span class="sub"><span class="in">${phase === 5 ? `<b>${esc(L.name)}</b> · ${CLINCH_LINE}` : finishedLead ? (solo ? `<b>${esc(solo.name)}</b> يحتاج إلى <b class="k">${wayW(solo.chase.ways[0])}</b> ${fromN(solo.chase.ways[0].n)}` : `انتهت مباريات <b>${esc(L.name)}</b> · ${PH_FIN}`) : selfOk ? (n => `<b>${esc(L.name)}</b> يحتاج ${n === 1 ? '<b class="k">نقطة واحدة</b>' : n === 2 ? '<b class="k">نقطتين</b>' : `<b class="k">${n}</b> ${n <= 10 ? 'نقاط' : 'نقطة'}`} للضمان`)(anyOk ? need : direct.need) : `<b>${esc(L.name)}</b> لا يضمنه بنتائجه وحدها`}</span></span></button>
           <div class="tr-body"><div class="in">${doneHTML(secured, k)}
             <div class="tr-steps" aria-hidden="true">${[1, 2, 3, 4, 5].map(i => `<i${i <= phase ? ' class="on"' : ''}></i>`).join('')}</div>
             ${phase < 5 ? `<div class="tr-cap">${k ? 'صاحب المركز' : 'المتصدر'} و${nRivals(rivals.length)}</div>` : ''}
